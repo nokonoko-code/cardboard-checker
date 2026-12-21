@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>段ボール家具チェッカー</title>
+<meta name="claude:search" content="スマホのカメラとジャイロで段ボール家具の傾きと段ごとの横ズレを測るツール。重力を基準に映像を水平・垂直へ補正するので、スマホを傾けて構えても計測できる。リアルタイム表示と撮影解析に対応。水準器や歪み計測アプリに近い。">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e9eef2;--fg:#14202b;--card:#fff;--line:#c5d0d9;--ac:#12857a;--mut:#5b6b78;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1821;--fg:#e6edf2;--card:#17242f;--line:#2b3b48;--ac:#3fc6b6;--mut:#8da0ae}}
+:root[data-theme="dark"]{--bg:#0e1821;--fg:#e6edf2;--card:#17242f;--line:#2b3b48;--ac:#3fc6b6;--mut:#8da0ae}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:520px;margin:0 auto;padding:14px}
+h1{font-size:19px;margin:4px 0 2px}
+.sub{color:var(--mut);font-size:13px;margin:0 0 12px}
+#stage{position:relative;width:100%;aspect-ratio:3/4;background:#000;border-radius:10px;overflow:hidden}
+#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#stage video{object-fit:contain}
+#res{object-fit:contain;display:none;background:#000}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#cfd9e0;padding:24px;font-size:14px}
+.hud{position:absolute;background:rgba(0,0,0,.62);color:#fff;border-radius:6px;padding:3px 9px;font-size:13px;font-variant-numeric:tabular-nums}
+#lvl{top:8px;left:8px}#hud{left:8px;bottom:8px;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:9px 13px;border-radius:8px;cursor:pointer}
+button.main{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+button:focus-visible,.btn:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:10px}
+.card h2{font-size:15px;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right;font-size:14px}
+th:first-child,td:first-child{text-align:left}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+label{font-size:13px;color:var(--mut)}
+input[type=number]{width:60px;font:inherit;padding:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+.tip{font-size:13px;color:var(--mut);margin:6px 0 0}
+summary{cursor:pointer;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>段ボール家具チェッカー</h1>
+<p class="sub">重力を基準に映像を補正して、傾きとズレを測ります。スマホは傾けて構えても大丈夫です。</p>
+
+<div id="stage">
+  <video id="vid" playsinline muted></video>
+  <canvas id="ov"></canvas>
+  <canvas id="res"></canvas>
+  <div id="lvl" class="hud" hidden></div>
+  <div id="hud" class="hud" hidden></div>
+  <div id="msg">「カメラを起動」を押すと、重力基準の水平・垂直グリッドが映像に重なります。</div>
+</div>
+
+<div class="row">
+  <button class="main" id="bStart">カメラを起動</button>
+  <button id="bShot" disabled>撮影して解析</button>
+  <label class="btn" for="file">写真を選ぶ</label>
+  <input id="file" type="file" accept="image/*" capture="environment" hidden>
+  <button id="bBack" hidden>ライブに戻る</button>
+</div>
+<div class="row">
+  <label>段の数 <input id="nb" type="number" min="2" max="12" value="5"></label>
+  <label><input id="live" type="checkbox" checked> リアルタイム解析</label>
+</div>
+<details class="card">
+  <summary>センサー調整</summary>
+  <div class="row">
+    <label><input id="comp" type="checkbox" checked> 重力で傾きを補正</label>
+    <label><input id="fr" type="checkbox"> ロール方向を反転</label>
+    <label><input id="fp" type="checkbox"> ピッチ方向を反転</label>
+    <label>画角比 <input id="fl" type="number" step="0.01" min="0.5" max="2" value="0.91"></label>
+  </div>
+  <p class="tip">垂直な柱や窓枠を映し、グリッドの縦線がそれに揃うか確認してください。ずれて見える場合は反転を切り替えます。画角比は、画面の端でグリッドと柱の差が大きいときに調整します（広角レンズなら小さく）。</p>
+</details>
+
+<div class="card" id="out" hidden>
+  <h2>解析結果</h2>
+  <div id="sum"></div>
+  <table id="tb"></table>
+  <p class="tip" id="note"></p>
+</div>
+
+<div class="card">
+  <h2>きれいに測るコツ</h2>
+  <p class="tip">家具をなるべく正面から映します。無地の背景だと検出が安定します。見上げ・見下ろしの角度が大きいほど誤差が増えるので、30°以内を目安にしてください。ズレは一番下の段を基準にした横方向の差で、補正後の画像幅に対する割合です。</p>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const vid=$('vid'),ov=$('ov'),res=$('res'),msg=$('msg'),lvl=$('lvl');
+let stream=null,frozen=false,raf=0,dc=null,cur=null,last=0,lastRep=0,gc=null;
+const C={ok:'#2fbf6b',warn:'#f2b134',bad:'#ef5a4f'};
+const grade=(v,a,b)=>v<a?'ok':v<b?'warn':'bad';
+const norm=v=>{const n=Math.hypot(v[0],v[1],v[2])||1;return[v[0]/n,v[1]/n,v[2]/n]};
+const Nb=()=>Math.max(2,Math.min(12,+$('nb').value||5));
+const FR=()=>+$('fl').value||.91;
+
+/* 重力（カメラ座標系: X右, Y下, Z前方） */
+function onOri(e){
+  if(e.beta==null||e.gamma==null)return;
+  const b=e.beta*Math.PI/180,g=e.gamma*Math.PI/180;
+  const ux=-Math.cos(b)*Math.sin(g),uy=Math.sin(b),uz=Math.cos(b)*Math.cos(g);
+  const a=((screen.orientation&&screen.orientation.angle)??window.orientation??0),q=((a%360)+360)%360;
+  let sx=ux,sy=uy;
+  if(q===90){sx=-uy;sy=ux}else if(q===180){sx=-ux;sy=-uy}else if(q===270){sx=uy;sy=-ux}
+  const n=[-sx,sy,uz];
+  dc=dc?norm([dc[0]+(n[0]-dc[0])*.3,dc[1]+(n[1]-dc[1])*.3,dc[2]+(n[2]-dc[2])*.3]):n;
+}
+async function startOri(){
+  try{
+    if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){
+      if(await DeviceOrientationEvent.requestPermission()!=='granted')return;
+    }
+    addEventListener('deviceorientation',onOri);
+  }catch(e){}
+}
+function gnow(){
+  if(!dc||!$('comp').checked)return null;
+  const v=[dc[0],dc[1],dc[2]];
+  if($('fr').checked)v[0]=-v[0];
+  if($('fp').checked)v[2]=-v[2];
+  return norm(v);
+}
+/* 地面に水平なカメラへの回転。行 = X', Y', Z' */
+function rot(g){
+  if(!g)return[[1,0,0],[0,1,0],[0,0,1]];
+  let X=[1-g[0]*g[0],-g[0]*g[1],-g[0]*g[2]];
+  if(Math.hypot(X[0],X[1],X[2])<.05)X=[0,0,1];
+  X=norm(X);
+  const Z=[X[1]*g[2]-X[2]*g[1],X[2]*g[0]-X[0]*g[2],X[0]*g[1]-X[1]*g[0]];
+  return[X,g,Z];
+}
+/* 補正後(水平カメラ)の座標 → 元の映像の座標 */
+function proj(R,f,cx,cy,u,v){
+  const a=(u-cx)/f,b=(v-cy)/f;
+  const rx=R[0][0]*a+R[1][0]*b+R[2][0],ry=R[0][1]*a+R[1][1]*b+R[2][1],rz=R[0][2]*a+R[1][2]*b+R[2][2];
+  return rz>.05?[cx+f*rx/rz,cy+f*ry/rz]:null;
+}
+
+$('bStart').onclick=async()=>{
+  startOri();
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:960}},audio:false});
+    vid.srcObject=stream;await vid.play();
+    msg.style.display='none';lvl.hidden=false;$('bShot').disabled=false;
+    $('bStart').textContent='カメラ起動中';$('bStart').disabled=true;
+    loop();
+  }catch(e){
+    msg.style.display='flex';
+    msg.textContent='この画面ではカメラを使えませんでした。「写真を選ぶ」から標準カメラで撮影すると、解析は使えます（その場合は傾き補正なし）。 ['+(e&&e.name)+']';
+  }
+};
+
+function grab(src,W,sw,sh){
+  const H=Math.round(sh*W/sw),c=grab.c||(grab.c=document.createElement('canvas'));
+  c.width=W;c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,W,H);
+  const d=x.getImageData(0,0,W,H).data,g=new Float32Array(W*H);
+  for(let i=0;i<W*H;i++)g[i]=.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2];
+  return{W,H,g};
+}
+
+function loop(){
+  if(frozen)return;
+  const r=ov.getBoundingClientRect(),d=devicePixelRatio||1;
+  if(ov.width!==Math.round(r.width*d)){ov.width=Math.round(r.width*d);ov.height=Math.round(r.height*d)}
+  const x=ov.getContext('2d'),W=ov.width,H=ov.height,vw=vid.videoWidth,vh=vid.videoHeight;
+  x.clearRect(0,0,W,H);
+  if(vw){
+    const g=gnow(),R=rot(g),AW=256,AH=Math.round(AW*vh/vw),f=FR()*Math.max(AW,AH);
+    const now=performance.now();
+    if(now-last>130){
+      last=now;
+      if($('live').checked){
+        cur=smooth(cur,analyze(grab(vid,AW,vw,vh),Nb(),R,FR()),Nb());
+        hud(cur);
+        if(now-lastRep>400){lastRep=now;report(cur)}
+      }else{cur=null;$('hud').hidden=true}
+    }
+    const k=Math.min(W/vw,H/vh),ox=(W-vw*k)/2,oy=(H-vh*k)/2,sc=vw/AW;
+    const P=(u,v)=>{const s=proj(R,f,AW/2,AH/2,u,v);return s&&[ox+s[0]*sc*k,oy+s[1]*sc*k]};
+    drawGuides(x,AW,AH,P,2.5*d);
+    if(cur)drawBands(x,cur,P,13*d,2.5*d);
+    if(g){
+      const roll=Math.atan2(g[0],g[1])*180/Math.PI,pit=Math.asin(Math.max(-1,Math.min(1,-g[2])))*180/Math.PI;
+      lvl.textContent='ロール '+roll.toFixed(0)+'°  ピッチ '+pit.toFixed(0)+'°'+(Math.abs(pit)>35?'（角度大）':'');
+      lvl.style.color=Math.abs(pit)>35?C.warn:'#fff';
+    }else{lvl.textContent=dc?'傾き補正オフ':'センサー未取得';lvl.style.color=C.warn}
+  }
+  raf=requestAnimationFrame(loop);
+}
+
+function seg(x,P,a,b,c,d){const p=P(a,b),q=P(c,d);if(p&&q){x.beginPath();x.moveTo(p[0],p[1]);x.lineTo(q[0],q[1]);x.stroke()}}
+function drawGuides(x,W,H,P,lw){
+  x.lineWidth=Math.max(1,lw/2.5);x.strokeStyle='rgba(255,255,255,.28)';
+  for(let i=1;i<4;i++){seg(x,P,W*i/4,0,W*i/4,H);seg(x,P,0,H*i/4,W,H*i/4)}
+  x.lineWidth=lw;x.strokeStyle='#3fc6b6';
+  seg(x,P,W/2,0,W/2,H);seg(x,P,0,H/2,W,H/2);
+}
+function drawBands(x,o,P,fs,lw){
+  x.font='600 '+fs+'px system-ui,sans-serif';x.textBaseline='middle';
+  if(o.ref){x.setLineDash([fs/2,fs/3]);x.strokeStyle='rgba(255,255,255,.9)';x.lineWidth=lw;seg(x,P,o.ref.c,0,o.ref.c,o.H);x.setLineDash([])}
+  o.bands.forEach(b=>{
+    const h=b.y1-b.y0;
+    x.strokeStyle='rgba(255,255,255,.4)';x.lineWidth=Math.max(1,lw/2.5);seg(x,P,0,b.y0,o.W,b.y0);
+    if(b.c==null)return;
+    const k=b===o.ref?'ok':grade(Math.abs(b.off),1.5,3),col=C[k];
+    x.strokeStyle=col;x.fillStyle=col;x.lineWidth=lw*1.4;
+    seg(x,P,b.l,b.y0+h*.15,b.l,b.y1-h*.15);seg(x,P,b.r,b.y0+h*.15,b.r,b.y1-h*.15);
+    const p=P(b.c,(b.y0+b.y1)/2);if(!p)return;
+    x.beginPath();x.arc(p[0],p[1],fs/3,0,7);x.fill();
+    const t=b===o.ref?'基準':(b.off>=0?'+':'')+b.off.toFixed(1)+'%',tw=x.measureText(t).width+fs;
+    x.fillStyle='rgba(0,0,0,.65)';x.fillRect(p[0]+fs/2,p[1]-fs*.8,tw,fs*1.6);
+    x.fillStyle=col;x.fillText(t,p[0]+fs,p[1]);
+  });
+}
+
+function show(src,R){
+  frozen=true;cancelAnimationFrame(raf);
+  const o=analyze(grab(src,480,src.width,src.height),Nb(),R,FR());
+  res.width=src.width;res.height=src.height;
+  const x=res.getContext('2d');x.drawImage(src,0,0);
+  const sc=src.width/o.W,P=(u,v)=>{const s=proj(R,o.f,o.W/2,o.H/2,u,v);return s&&[s[0]*sc,s[1]*sc]};
+  const fs=Math.max(14,src.width/38),lw=Math.max(2,src.width/300);
+  drawGuides(x,o.W,o.H,P,lw);drawBands(x,o,P,fs,lw);
+  res.style.display='block';vid.style.visibility='hidden';ov.style.display='none';lvl.hidden=true;$('hud').hidden=true;msg.style.display='none';
+  $('bBack').hidden=false;report(o);
+}
+$('bShot').onclick=()=>{
+  const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;
+  c.getContext('2d').drawImage(vid,0,0);
+  const g=gnow();show(c,rot(g));
+  $('note').textContent=g?'撮影時の重力方向で補正済みです。':'傾き補正なしで解析しました。';
+};
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const im=new Image();
+  im.onload=()=>{
+    const k=Math.min(1,1280/Math.max(im.width,im.height));
+    const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    URL.revokeObjectURL(im.src);show(c,rot(null));
+    $('note').textContent='選んだ写真には傾きの情報がないので、補正なしで解析しました。スマホを水平に構えて撮った写真向けです。';
+  };
+  im.src=URL.createObjectURL(f);e.target.value='';
+};
+$('bBack').onclick=()=>{
+  frozen=false;cur=null;res.style.display='none';ov.style.display='block';vid.style.visibility='visible';$('bBack').hidden=true;$('out').hidden=true;
+  if(stream){lvl.hidden=false;loop()}else{msg.style.display='flex';msg.textContent='「カメラを起動」を押すと、重力基準の水平・垂直グリッドが映像に重なります。'}
+};
+
+/* 解析：重力基準に補正した画像で、縦・横の傾きと段ごとのズレを求める */
+function analyze(gi,N,R,fr){
+  const W=gi.W,H=gi.H,f=fr*Math.max(W,H),cx=W/2,cy=H/2,g0=gi.g;
+  const g=new Float32Array(W*H),ok=new Uint8Array(W*H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const a=(x-cx)/f,b=(y-cy)/f;
+    const rx=R[0][0]*a+R[1][0]*b+R[2][0],ry=R[0][1]*a+R[1][1]*b+R[2][1],rz=R[0][2]*a+R[1][2]*b+R[2][2];
+    if(rz<.05)continue;
+    const sx=Math.round(cx+f*rx/rz),sy=Math.round(cy+f*ry/rz);
+    if(sx<0||sy<0||sx>=W||sy>=H)continue;
+    g[y*W+x]=g0[sy*W+sx];ok[y*W+x]=1;
+  }
+  const mag=new Float32Array(W*H),fo=new Float32Array(W*H);
+  let sum=0,sq=0,cnt=0;
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+    const i=y*W+x;
+    if(!(ok[i]&&ok[i-1]&&ok[i+1]&&ok[i-W]&&ok[i+W]&&ok[i-W-1]&&ok[i-W+1]&&ok[i+W-1]&&ok[i+W+1]))continue;
+    const gx=-g[i-W-1]+g[i-W+1]-2*g[i-1]+2*g[i+1]-g[i+W-1]+g[i+W+1];
+    const gy=-g[i-W-1]-2*g[i-W]-g[i-W+1]+g[i+W-1]+2*g[i+W]+g[i+W+1];
+    const m=Math.hypot(gx,gy);mag[i]=m;sum+=m;sq+=m*m;cnt++;
+    let t=Math.atan2(gy,gx)*180/Math.PI;
+    if(t>90)t-=180;else if(t<=-90)t+=180;
+    fo[i]=t;
+  }
+  const mean=sum/(cnt||1),T=mean+1.5*Math.sqrt(Math.max(0,sq/(cnt||1)-mean*mean));
+  const hv=new Float32Array(161),hh=new Float32Array(161);
+  for(let i=0;i<W*H;i++){
+    if(mag[i]<T)continue;
+    const t=fo[i];
+    if(Math.abs(t)<=20)hv[Math.round((t+20)*4)]+=mag[i];
+    else if(Math.abs(t)>=70){const u=t>0?t-90:t+90;hh[Math.round((u+20)*4)]+=mag[i]}
+  }
+  const peak=h=>{
+    let best=-1,bi=0,tot=0;
+    for(let i=0;i<=160;i++){let s=0;for(let k=-4;k<=4;k++)if(i+k>=0&&i+k<=160)s+=h[i+k];tot+=h[i];if(s>best){best=s;bi=i}}
+    return tot>0?bi/4-20:null;
+  };
+  const bands=[];
+  for(let b=0;b<N;b++){
+    const y0=Math.floor(H*b/N),y1=Math.floor(H*(b+1)/N),col=new Float32Array(W);let mx=0;
+    for(let y=y0;y<y1;y++)for(let x=0;x<W;x++){
+      const i=y*W+x;
+      if(mag[i]>=T&&Math.abs(fo[i])<25){col[x]+=mag[i];if(col[x]>mx)mx=col[x]}
+    }
+    let l=-1,r=-1;
+    if(mx>0)for(let x=0;x<W;x++)if(col[x]>mx*.3){if(l<0)l=x;r=x}
+    bands.push({y0,y1,l,r,c:l<0?null:(l+r)/2,w:l<0?null:r-l});
+  }
+  let ref=null;for(let i=N-1;i>=0;i--)if(bands[i].c!=null){ref=bands[i];break}
+  if(ref)bands.forEach(b=>{b.off=b.c==null?null:(b.c-ref.c)/W*100});
+  return{W,H,f,R,tv:peak(hv),th:peak(hh),bands,ref};
+}
+function smooth(p,o,n){
+  if(!p||p.bands.length!==n)return o;
+  const a=.35,m=(u,v)=>u==null||v==null?v:u+(v-u)*a;
+  o.tv=m(p.tv,o.tv);o.th=m(p.th,o.th);
+  o.bands.forEach((b,i)=>{const q=p.bands[i];
+    if(b.c!=null&&q.c!=null){b.l=q.l+(b.l-q.l)*a;b.r=q.r+(b.r-q.r)*a;b.c=(b.l+b.r)/2;b.w=b.r-b.l}});
+  if(o.ref)o.bands.forEach(b=>{b.off=b.c==null?null:(b.c-o.ref.c)/o.W*100});
+  return o;
+}
+function hud(o){
+  const e=$('hud');e.hidden=false;
+  const t=v=>v==null?'―':(v>0?'+':'')+v.toFixed(1)+'°';
+  const c=v=>v==null?'#cfd9e0':C[grade(Math.abs(v),1,2.5)];
+  e.innerHTML='縦 <b style="color:'+c(o.tv)+'">'+t(o.tv)+'</b>　横 <b style="color:'+c(o.th)+'">'+t(o.th)+'</b>';
+}
+function report(o){
+  $('out').hidden=false;
+  const f=(v,lab,pos,neg)=>{
+    if(v==null)return '<div>'+lab+'：検出できませんでした</div>';
+    const k=grade(Math.abs(v),1,2.5);
+    return '<div><span class="dot" style="background:'+C[k]+'"></span>'+lab+'：<b>'+Math.abs(v).toFixed(1)+'°</b> '+(Math.abs(v)<.3?'ほぼ真っすぐ':v>0?pos:neg)+'</div>';
+  };
+  $('sum').innerHTML=f(o.tv,'縦の傾き（重力基準）','（上端が右へ）','（上端が左へ）')+f(o.th,'横の傾き（地面基準）','（右側が下がっている）','（左側が下がっている）');
+  let h='<tr><th>段（上から）</th><th>ズレ</th><th>幅の差</th></tr>';
+  o.bands.forEach((b,i)=>{
+    if(b.c==null||!o.ref){h+='<tr><td>'+(i+1)+'</td><td>―</td><td>―</td></tr>';return}
+    const k=b===o.ref?'ok':grade(Math.abs(b.off),1.5,3),dw=(b.w-o.ref.w)/o.W*100;
+    h+='<tr><td><span class="dot" style="background:'+C[k]+'"></span>'+(i+1)+(b===o.ref?'（基準）':'')+'</td><td>'+(b===o.ref?'0.0':(b.off>=0?'+':'')+b.off.toFixed(1))+'%</td><td>'+(b===o.ref?'―':(dw>=0?'+':'')+dw.toFixed(1)+'%')+'</td></tr>';
+  });
+  $('tb').innerHTML=h;
+  if(!frozen)$('note').textContent='ズレの＋は基準段より右、−は左です。点線は基準段から上へ伸ばした理想の垂直線、緑の十字は重力基準の水平・垂直です。';
+}
+</script>
+</body>
+</html>
